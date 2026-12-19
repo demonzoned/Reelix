@@ -29,9 +29,14 @@ pub fn routes() -> Router<AppState> {
         .route("/queue/{id}", delete(remove_queue_item))
         .route("/queue/{id}/import", post(retry_import))
         .route("/queue/{id}/ignore", post(ignore_queue_item))
+        .route("/queue/{id}/attach", post(attach_queue_item))
         .route("/history", get(history))
         .route("/history/{id}/failed", post(mark_failed))
         .route("/manualimport", get(manual_import_preview).post(manual_import))
+        .route(
+            "/manualimport/content",
+            get(content_import_preview).post(content_import),
+        )
 }
 
 #[derive(OpenApi)]
@@ -46,6 +51,9 @@ pub fn routes() -> Router<AppState> {
         mark_failed,
         manual_import_preview,
         manual_import,
+        attach_queue_item,
+        content_import_preview,
+        content_import,
     ),
     components(schemas(
         QueueItemDto,
@@ -59,6 +67,11 @@ pub fn routes() -> Router<AppState> {
         reelix_api_types::pipeline::FormatRefDto,
         reelix_api_types::pipeline::MediaRefDto,
         reelix_api_types::pipeline::EpisodeRefDto,
+        reelix_api_types::pipeline::ContentImportFileDto,
+        reelix_api_types::pipeline::ContentImportRequest,
+        reelix_api_types::pipeline::ContentImportFile,
+        reelix_api_types::pipeline::ContentImportResult,
+        reelix_api_types::pipeline::QueueAttachRequest,
     ))
 )]
 pub struct Api;
@@ -272,4 +285,66 @@ pub async fn manual_import(
 ) -> ApiResult<Response> {
     require(&user)?;
     Ok(accepted(svc(&state)?.queue_manual_import(&req).await?))
+}
+
+/// Says what a raw grab or pack is (radio or audiobooks, optionally a show, episodes or books),
+/// so it imports on its own when it finishes; a finished download is imported now (job
+/// `process_download`, `job_id` null when nothing was queued).
+#[utoipa::path(post, path = "/api/v1/queue/{id}/attach", tag = "pipeline",
+    params(("id" = i64, Path, description = "Queue item id")),
+    request_body = reelix_api_types::pipeline::QueueAttachRequest,
+    security(("session" = []), ("api_key" = [])),
+    responses(
+        (status = 202, description = "Attached (and queued for import when finished)", body = EnqueuedJob),
+        (status = 400, description = "Invalid request", body = ApiErrorBody),
+        (status = 404, description = "Not found", body = ApiErrorBody),
+        (status = 409, description = "Being imported", body = ApiErrorBody),
+    ))]
+pub async fn attach_queue_item(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<reelix_api_types::pipeline::QueueAttachRequest>,
+) -> ApiResult<Response> {
+    require(&user)?;
+    Ok(accepted(svc(&state)?.attach(id, &req).await?))
+}
+
+/// The files of a finished radio or audiobook download (a pack, a raw grab or a single item),
+/// what each maps to with its confidence and reason, and what the import did with it.
+#[utoipa::path(get, path = "/api/v1/manualimport/content", tag = "pipeline",
+    params(reelix_api_types::pipeline::ContentImportQuery),
+    security(("session" = []), ("api_key" = [])),
+    responses(
+        (status = 200, description = "Files", body = Vec<reelix_api_types::pipeline::ContentImportFileDto>),
+        (status = 400, description = "Not finished, or not radio or audiobooks", body = ApiErrorBody),
+        (status = 404, description = "Unknown download", body = ApiErrorBody),
+    ))]
+pub async fn content_import_preview(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    ApiQuery(q): ApiQuery<reelix_api_types::pipeline::ContentImportQuery>,
+) -> ApiResult<ApiJson<Vec<reelix_api_types::pipeline::ContentImportFileDto>>> {
+    require(&user)?;
+    Ok(ApiJson(svc(&state)?.content_import_preview(&q).await?))
+}
+
+/// Files chosen files of a finished radio or audiobook download as the given episodes or
+/// books (never overwriting); the queue item is done when nothing is left held.
+#[utoipa::path(post, path = "/api/v1/manualimport/content", tag = "pipeline",
+    request_body = reelix_api_types::pipeline::ContentImportRequest,
+    security(("session" = []), ("api_key" = [])),
+    responses(
+        (status = 200, description = "Result", body = reelix_api_types::pipeline::ContentImportResult),
+        (status = 400, description = "Invalid request", body = ApiErrorBody),
+        (status = 404, description = "Unknown download", body = ApiErrorBody),
+        (status = 409, description = "Being imported", body = ApiErrorBody),
+    ))]
+pub async fn content_import(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    ApiJson(req): ApiJson<reelix_api_types::pipeline::ContentImportRequest>,
+) -> ApiResult<ApiJson<reelix_api_types::pipeline::ContentImportResult>> {
+    require(&user)?;
+    Ok(ApiJson(svc(&state)?.content_import(&req).await?))
 }

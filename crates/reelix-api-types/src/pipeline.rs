@@ -391,3 +391,86 @@ pub struct ManualImportRequest {
 fn auto() -> String {
     "auto".into()
 }
+
+// ---------- Content (pack) import ----------
+
+/// `GET /manualimport/content`: one queue item, by queue id or client download id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
+pub struct ContentImportQuery {
+    pub queue_id: Option<i64>,
+    pub download_id: Option<String>,
+}
+
+/// One audio file (radio) or book folder (audiobooks) of a finished download, with the item it
+/// maps to and what the import did with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContentImportFileDto {
+    pub path: String,
+    pub size: u64,
+    /// `radio` or `audiobook`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub kind: reelix_core::ContentKind,
+    /// Radio episode or book id, when one fits.
+    pub item_id: Option<i64>,
+    /// `high`, `medium` or `low`; `manual` for a file chosen by hand.
+    pub confidence: String,
+    /// Why it maps to the item, or why it is held.
+    pub reason: String,
+    /// `filed` (attached by Reelix), `held` (waiting for review), `extra` (matches nothing
+    /// wanted; left in the download folder) or `new` (not imported yet).
+    pub state: String,
+    pub destination: Option<String>,
+    /// The item is wanted (or was named when the download was attached).
+    pub wanted: bool,
+    /// The item already has a file.
+    pub already_have: bool,
+}
+
+/// `POST /manualimport/content`: files chosen files of a finished download as the given items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContentImportRequest {
+    pub queue_id: i64,
+    pub files: Vec<ContentImportFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContentImportFile {
+    /// A path from `GET /manualimport/content` (inside the download).
+    pub path: String,
+    #[serde(default)]
+    pub radio_episode_id: Option<i64>,
+    #[serde(default)]
+    pub book_id: Option<i64>,
+}
+
+/// What `POST /manualimport/content` did, and the download's files afterwards.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContentImportResult {
+    pub filed: u32,
+    /// Files that could not be filed, with the reason.
+    pub errors: Vec<String>,
+    pub files: Vec<ContentImportFileDto>,
+}
+
+/// `POST /queue/{id}/attach`: says what a raw grab or pack is, so it imports on its own when it
+/// finishes (or now, when it has finished). Give a radio show, radio episodes or books; with
+/// none, the import matches by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct QueueAttachRequest {
+    /// `radio` or `audiobook`.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub kind: reelix_core::ContentKind,
+    #[serde(default)]
+    pub radio_show_id: Option<i64>,
+    #[serde(default)]
+    pub radio_episode_ids: Vec<i64>,
+    #[serde(default)]
+    pub book_ids: Vec<i64>,
+}

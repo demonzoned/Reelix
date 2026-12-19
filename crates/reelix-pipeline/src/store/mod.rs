@@ -3,6 +3,7 @@
 
 pub mod blocklist;
 pub mod history;
+pub mod pack;
 pub mod pending;
 pub mod tracked;
 

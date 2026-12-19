@@ -18,7 +18,7 @@ const COLS: &str = "s.id, s.provider, s.external_id, s.title, s.sort_title, s.sy
     (SELECT COUNT(*) FROM radio_series x WHERE x.show_id = s.id) AS n_series, \
     (SELECT COUNT(*) FROM radio_episodes e WHERE e.show_id = s.id) AS n_eps, \
     (SELECT COUNT(*) FROM radio_episodes e WHERE e.show_id = s.id AND e.status = 'in_library') AS n_have, \
-    (SELECT COUNT(*) FROM radio_episodes e WHERE e.show_id = s.id AND e.status = 'wanted') AS n_wanted";
+    (SELECT COUNT(*) FROM radio_episodes e WHERE e.show_id = s.id AND e.status = 'wanted' AND e.filed_path IS NULL) AS n_wanted";
 
 const FROM: &str = "radio_shows s LEFT JOIN radio_stations st ON st.id = s.station_id";
 

@@ -20,6 +20,7 @@ pub mod jobs;
 mod library;
 mod matching;
 pub mod naming;
+pub mod pack;
 pub mod provider;
 pub mod providers;
 mod refresh;
@@ -41,6 +42,7 @@ pub use filing::{FiledEpisode, FilingOutcome};
 pub use library::{LibrarySyncSummary, NewEpisodeFile, NoopLibrarySync, RadioLibrarySync, clean_title};
 pub use matching::source_ids;
 pub use naming::EpisodeNaming;
+pub use pack::{Confidence, PackFileMatch, PackPlan};
 pub use provider::{
     DISCOVER_LIMIT, DISCOVER_TTL, DiscoverList, EpisodeData, ProviderError, ProviderRegistry, RadioProvider,
     SearchPrefs, SeriesData, ShowData, ShowFetch, ShowHit, StationData,

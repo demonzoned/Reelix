@@ -109,7 +109,7 @@ impl RadioTarget {
 }
 
 /// `Episode 3`, `Ep. 3`, `Part 2`: titles that say nothing a search could use.
-fn generic_title(t: &str) -> bool {
+pub(crate) fn generic_title(t: &str) -> bool {
     let w: Vec<&str> = t.split_whitespace().collect();
     matches!(w.as_slice(), [a, n] if ["episode", "ep", "ep.", "part", "programme", "show"]
         .contains(&a.to_ascii_lowercase().as_str()) && n.chars().all(|c| c.is_ascii_digit()))

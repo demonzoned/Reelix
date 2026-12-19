@@ -82,7 +82,7 @@ fn io(path: &Path, e: std::io::Error) -> RadioError {
 
 /// Audio files under `source` (a file or a folder, four levels deep), skipping hidden files
 /// and samples, with their sizes.
-fn audio_files(source: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
+pub(crate) fn audio_files(source: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
     fn walk(dir: &Path, depth: u32, out: &mut Vec<(PathBuf, u64)>) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -264,8 +264,6 @@ impl RadioService {
         if let Err(msg) = crate::settings::check_folder(&root) {
             return reject(msg);
         }
-        let naming = self.naming().await?;
-        let series = filing_series_number(ep.series_kind, ep.series_number);
         let wanted = WantedEpisode::of(&show, ep.clone());
 
         let source = d.source.clone();
@@ -277,6 +275,48 @@ impl RadioService {
             Ok(f) => f,
             Err(msg) => return reject(format!("{msg} ({})", d.source.display())),
         };
+        self.file_source(d, &show, &ep, &root, src, size, true).await
+    }
+
+    /// Files one audio file of a pack (already chosen by [`crate::pack`]) as `episode_id`, the
+    /// same way as [`Self::file_download`] but without asking the library to scan: the pack
+    /// import asks once at the end ([`Self::request_library_scan`]).
+    pub async fn file_pack_file(
+        &self,
+        d: &ContentDownload,
+        episode_id: i64,
+        file: &Path,
+    ) -> Result<FilingOutcome> {
+        let ep = repo::episodes::require(&self.db, episode_id).await?;
+        let show = repo::shows::require(&self.db, ep.show_id).await?;
+        let Some(root) = self.library_folder_for(&show).await? else {
+            return reject(
+                "no podcast library folder: set the library folder in the radio settings or give the show a radio root folder",
+            );
+        };
+        if let Err(msg) = crate::settings::check_folder(&root) {
+            return reject(msg);
+        }
+        let size = std::fs::metadata(file).map_err(|e| io(file, e))?.len();
+        self.file_source(d, &show, &ep, &root, file.to_path_buf(), size, false)
+            .await
+    }
+
+    /// Steps 2 to 6 of the module docs for one chosen audio file.
+    #[allow(clippy::too_many_arguments)]
+    async fn file_source(
+        &self,
+        d: &ContentDownload,
+        show: &RadioShowDto,
+        ep: &RadioEpisodeDto,
+        root: &Path,
+        src: PathBuf,
+        size: u64,
+        scan: bool,
+    ) -> Result<FilingOutcome> {
+        let episode_id = ep.id;
+        let naming = self.naming().await?;
+        let series = filing_series_number(ep.series_kind, ep.series_number);
         let src_ext = ext_of(&src);
         let remuxed = REMUX.contains(&src_ext.as_str());
         let ext = if remuxed {
@@ -324,7 +364,7 @@ impl RadioService {
         }
         let mut tags_written = false;
         if write_tags && !hardlinked {
-            let t = episode_tags(&show, &ep, series);
+            let t = episode_tags(show, ep, series);
             let path = tmp.clone();
             match tokio::task::spawn_blocking(move || tags::write(&path, &t)).await {
                 Ok(Ok(())) => tags_written = true,
@@ -350,7 +390,7 @@ impl RadioService {
         repo::episodes::set_filed(&self.db, episode_id, Some(&dest_str)).await?;
         self.emit(entities::EPISODE, "updated", episode_id);
         tracing::info!(episode_id, path = %dest.display(), "radio episode filed");
-        if let Err(e) = self.request_library_scan().await {
+        if scan && let Err(e) = self.request_library_scan().await {
             tracing::warn!(error = %e, "radio filing: library scan request failed");
         }
         let release_group = d

@@ -581,3 +581,200 @@ async fn completed_radio_download_is_filed_into_the_podcast_library() {
         "{sent:?}"
     );
 }
+
+#[tokio::test]
+async fn finished_radio_pack_is_filed_file_by_file_and_the_rest_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let downloads = dir.path().join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    let db = Db::in_memory().await.unwrap();
+    let events = EventBus::default();
+    let jobs = JobSystem::builder(db.clone(), events.clone()).build();
+    let library = Arc::new(LibraryService::new(
+        db.clone(),
+        events.clone(),
+        Arc::new(DynMetadata::unconfigured()),
+    ));
+    library.set_queue(jobs.queue());
+    library
+        .set_media_management(MediaManagementSettings {
+            analyze_video_files: false,
+            minimum_free_space_mb: 0,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let podcasts = dir.path().join("podcasts");
+    let (radio, episode) = radio(&db, &events, &podcasts).await;
+    let show_id = radio.get_episode(episode).await.unwrap().show_id;
+    let e4 = radio
+        .show_episodes(show_id)
+        .await
+        .unwrap()
+        .episodes
+        .into_iter()
+        .find(|e| e.external_id == "e4")
+        .unwrap()
+        .id;
+    assert_eq!(radio.get_show(show_id).await.unwrap().statistics.wanted_count, 1);
+    let client = Arc::new(FakeClient {
+        info: ClientInfo {
+            implementation: "fake".into(),
+            name: "Fake".into(),
+            priority: 1,
+            remove_completed: false,
+            remove_failed: false,
+            tags: vec![],
+        },
+        items: Mutex::default(),
+    });
+    let providers = StaticProviders {
+        clients: vec![ClientHandle {
+            id: 7,
+            name: "Fake".into(),
+            host: "localhost".into(),
+            client: client.clone(),
+        }],
+        roots: vec![downloads.clone()],
+        ..Default::default()
+    };
+    let svc = Arc::new(ActivityService::new(
+        db.clone(),
+        events,
+        library,
+        Arc::new(providers),
+    ));
+    svc.set_queue(jobs.queue());
+    svc.set_radio(radio.clone());
+
+    // A raw grab of a whole series: no single episode, only the kind.
+    let title = "The.News.Quiz.Series.20.MP3-GRP";
+    let folder = downloads.join(title);
+    std::fs::create_dir_all(folder.join("extras")).unwrap();
+    for f in [
+        "The News Quiz S20E03.mp3",
+        "The News Quiz S20E04.mp3",
+        "The News Quiz S20E09.mp3",
+    ] {
+        std::fs::write(folder.join(f), vec![7u8; 4096]).unwrap();
+    }
+    std::fs::write(folder.join("extras/cover.jpg"), b"jpg").unwrap();
+    let id = tracked::insert(
+        &db,
+        &NewTracked {
+            download_client_id: 7,
+            download_id: "nzo_pack".into(),
+            protocol: Protocol::Usenet,
+            title: title.into(),
+            movie_id: None,
+            series_id: None,
+            episode_ids: vec![],
+            release: release(title),
+        },
+    )
+    .await
+    .unwrap();
+    tracked::set_pack(&db, id, Some(ContentKind::Radio), &[])
+        .await
+        .unwrap();
+    let mut item = DownloadItem::new("nzo_pack", title, DownloadState::Completed);
+    item.total_bytes = 3 * 4096;
+    item.output_path = Some(folder.to_string_lossy().into_owned());
+    item.can_move_files = false;
+    client.items.lock().unwrap().push(item);
+
+    svc.poll().await.unwrap();
+    let row = tracked::get(&db, id).await.unwrap().unwrap();
+    assert_eq!(
+        row.state,
+        TrackedState::ImportPending,
+        "{:?}",
+        row.status_messages
+    );
+    assert!(
+        row.status_messages[0].starts_with("Filed 1 of 3; 1 held"),
+        "{:?}",
+        row.status_messages
+    );
+    assert!(
+        row.status_messages[1].contains("S20E09"),
+        "{:?}",
+        row.status_messages
+    );
+    let dest = podcasts
+        .join("The News Quiz")
+        .join("The News Quiz - S20E03 - Episode 3.mp3");
+    assert!(dest.is_file());
+    // Nothing in the download is moved or removed.
+    assert!(folder.join("The News Quiz S20E03.mp3").is_file());
+    // The filed episode no longer counts as wanted.
+    assert_eq!(radio.get_show(show_id).await.unwrap().statistics.wanted_count, 0);
+
+    let preview = svc
+        .content_import_preview(&reelix_api_types::pipeline::ContentImportQuery {
+            queue_id: Some(id),
+            download_id: None,
+        })
+        .await
+        .unwrap();
+    let state = |name: &str| {
+        let f = preview.iter().find(|f| f.path.ends_with(name)).unwrap();
+        (f.state.clone(), f.item_id, f.confidence.clone())
+    };
+    assert_eq!(
+        state("S20E03.mp3"),
+        ("filed".into(), Some(episode), "high".into())
+    );
+    assert_eq!(state("S20E04.mp3"), ("extra".into(), Some(e4), "high".into()));
+    assert_eq!(state("S20E09.mp3"), ("held".into(), None, "low".into()));
+
+    // A second run files nothing twice.
+    svc.process_download(id).await.unwrap();
+    let hist = svc
+        .history(&HistoryQuery {
+            radio_episode_id: Some(episode),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        hist.items.iter().filter(|h| h.event_type == "imported").count(),
+        1
+    );
+
+    // Outside the download: refused. The held file, chosen by hand: filed, and the item is done.
+    let res = svc
+        .content_import(&reelix_api_types::pipeline::ContentImportRequest {
+            queue_id: id,
+            files: vec![reelix_api_types::pipeline::ContentImportFile {
+                path: dest.to_string_lossy().into_owned(),
+                radio_episode_id: Some(e4),
+                book_id: None,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(res.filed, 0);
+    assert!(res.errors[0].contains("not a file of this download"));
+    let held = folder.join("The News Quiz S20E09.mp3");
+    let res = svc
+        .content_import(&reelix_api_types::pipeline::ContentImportRequest {
+            queue_id: id,
+            files: vec![reelix_api_types::pipeline::ContentImportFile {
+                path: held.to_string_lossy().into_owned(),
+                radio_episode_id: Some(e4),
+                book_id: None,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!((res.filed, res.errors.len()), (1, 0), "{res:?}");
+    assert!(
+        podcasts
+            .join("The News Quiz")
+            .join("The News Quiz - S20E04 - Episode 4.mp3")
+            .is_file()
+    );
+    let row = tracked::get(&db, id).await.unwrap().unwrap();
+    assert_eq!(row.state, TrackedState::Imported);
+}

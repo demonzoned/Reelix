@@ -8,6 +8,7 @@
 mod content;
 pub mod error;
 pub mod jobs;
+mod pack;
 pub mod providers;
 pub(crate) mod views;
 
@@ -468,6 +469,7 @@ impl ActivityService {
             self.map_title(&parsed).await?
         };
         let content = match content_kind {
+            Some(ContentKind::Radio) => ContentRef::default(),
             Some(k) => self.map_content_title(k, &item.title).await,
             None => ContentRef::default(),
         };
@@ -671,7 +673,7 @@ impl ActivityService {
                 )
                 .await;
         }
-        if t.movie_id.is_none() && t.series_id.is_none() && t.content.is_empty() {
+        if t.movie_id.is_none() && t.series_id.is_none() && t.content.is_empty() && !t.is_pack() {
             let msg = "Unknown download: it couldn't be matched to a movie or series. Use manual import.";
             self.needs_manual(t, vec![msg.to_owned()]).await?;
             return Ok(());
@@ -682,6 +684,10 @@ impl ActivityService {
             t.protocol == Protocol::Usenet,
             item.can_move_files,
         );
+        if t.is_pack() {
+            self.import_pack(t, &local, mode, Some((h, item))).await?;
+            return Ok(());
+        }
         if !t.content.is_empty() {
             self.import_content(t, &local, mode, Some((h, item))).await?;
             return Ok(());
@@ -1220,14 +1226,16 @@ impl ActivityService {
                 "the download client doesn't report this download and its output path is unknown",
             ));
         };
-        if t.movie_id.is_none() && t.series_id.is_none() && t.content.is_empty() {
+        if t.movie_id.is_none() && t.series_id.is_none() && t.content.is_empty() && !t.is_pack() {
             return Err(ActivityError::validation(
                 "the download isn't matched to a movie or series; use manual import",
             ));
         }
         let mm = self.library.media_management().await?;
         let mode = transfer_mode(mm.import_mode, t.protocol == Protocol::Usenet, false);
-        let ok = if t.content.is_empty() {
+        let ok = if t.is_pack() {
+            self.import_pack(&t, Path::new(&path), mode, None).await?
+        } else if t.content.is_empty() {
             self.import_tracked(&t, Path::new(&path), mode, None).await?
         } else {
             self.import_content(&t, Path::new(&path), mode, None).await?
@@ -1275,6 +1283,8 @@ impl ActivityService {
                     episode_ids: grabs.iter().filter_map(|g| g.episode_id).collect(),
                     release: None,
                     content: h.content,
+                    content_kind: None,
+                    content_ids: Vec::new(),
                     state: TrackedState::Imported,
                     status_messages: Vec::new(),
                     output_path: None,

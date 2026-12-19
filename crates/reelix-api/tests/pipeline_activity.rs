@@ -334,3 +334,72 @@ async fn manual_import_routes_validate() {
     assert_eq!(s, StatusCode::ACCEPTED);
     assert!(job["job_id"].is_i64());
 }
+
+#[tokio::test]
+async fn content_import_and_attach_routes_validate() {
+    let app = app().await;
+    let admin = admin(&app).await;
+    let plain = plain_user(&app).await;
+    let db = app.state.db().clone();
+    let a = track(&db, "nzo_pack", "The.News.Quiz.Series.20.MP3-GRP").await;
+
+    let (s, _) = call(&app, Method::GET, "/api/v1/manualimport/content", &admin, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/manualimport/content?download_id=nope",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Not finished yet: no folder to read.
+    let (s, _) = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/manualimport/content?queue_id={a}"),
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/manualimport/content",
+        &admin,
+        Some(json!({"queue_id": a, "files": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let attach = json!({"kind": "audiobook"});
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/queue/{a}/attach"),
+        &plain,
+        Some(attach.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/queue/9999/attach",
+        &admin,
+        Some(attach.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/queue/{a}/attach"),
+        &admin,
+        Some(json!({"kind": "movie"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

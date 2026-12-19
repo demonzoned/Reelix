@@ -62,6 +62,20 @@ impl TrackedState {
     }
 }
 
+impl TrackedDownload {
+    /// A pack or raw grab of audiobooks or radio, imported file by file
+    /// (`ActivityService::import_pack`): no single item, an audio kind.
+    pub fn is_pack(&self) -> bool {
+        self.content.is_empty()
+            && self.movie_id.is_none()
+            && self.series_id.is_none()
+            && matches!(
+                self.content_kind,
+                Some(reelix_core::ContentKind::Radio | reelix_core::ContentKind::Audiobook)
+            )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewTracked {
     pub download_client_id: i64,
@@ -87,6 +101,10 @@ pub struct TrackedDownload {
     pub release: Option<GrabbedRelease>,
     /// Book / album the download is for (set with [`set_content`]).
     pub content: ContentRef,
+    /// What a raw grab or pack is (audiobook, radio, ...), set with [`set_pack`].
+    pub content_kind: Option<reelix_core::ContentKind>,
+    /// Radio episodes or books a pack was attached to (empty = matched by name on import).
+    pub content_ids: Vec<i64>,
     pub state: TrackedState,
     pub status_messages: Vec<String>,
     pub output_path: Option<String>,
@@ -114,6 +132,8 @@ struct Row {
     book_format: Option<String>,
     album_id: Option<i64>,
     radio_episode_id: Option<i64>,
+    content_kind: Option<String>,
+    content_ids: String,
 }
 
 impl From<Row> for TrackedDownload {
@@ -134,6 +154,11 @@ impl From<Row> for TrackedDownload {
                 r.album_id,
                 r.radio_episode_id,
             ),
+            content_kind: r
+                .content_kind
+                .as_deref()
+                .and_then(reelix_core::ContentKind::parse),
+            content_ids: from_json(&r.content_ids),
             state: TrackedState::parse(&r.state).unwrap_or(TrackedState::Downloading),
             status_messages: from_json(&r.status_messages),
             output_path: r.output_path,
@@ -145,7 +170,7 @@ impl From<Row> for TrackedDownload {
 
 const COLS: &str = "id, download_client_id, download_id, protocol, title, movie_id, series_id, episode_ids, \
     release, state, status_messages, output_path, added, updated, book_id, book_format, album_id, \
-    radio_episode_id";
+    radio_episode_id, content_kind, content_ids";
 
 /// Inserts a new tracked download (state `downloading`); an existing (client, download id) row is replaced.
 pub async fn insert(db: &Db, t: &NewTracked) -> Result<i64> {
@@ -156,7 +181,8 @@ pub async fn insert(db: &Db, t: &NewTracked) -> Result<i64> {
          ON CONFLICT (download_client_id, download_id) DO UPDATE SET title = excluded.title, \
          movie_id = excluded.movie_id, series_id = excluded.series_id, episode_ids = excluded.episode_ids, \
          release = excluded.release, state = 'downloading', status_messages = '[]', updated = excluded.updated, \
-         book_id = NULL, book_format = NULL, album_id = NULL, radio_episode_id = NULL \
+         book_id = NULL, book_format = NULL, album_id = NULL, radio_episode_id = NULL, \
+         content_kind = NULL, content_ids = '[]' \
          RETURNING id",
     )
     .bind(t.download_client_id)
@@ -188,6 +214,19 @@ pub async fn set_content(db: &Db, id: i64, c: &ContentRef) -> Result<()> {
     .bind(id)
     .execute(db.pool())
     .await?;
+    Ok(())
+}
+
+/// Marks a download as a pack or raw grab of `kind`, attached to `ids` (radio episodes or
+/// books; empty = matched by name when it finishes).
+pub async fn set_pack(db: &Db, id: i64, kind: Option<reelix_core::ContentKind>, ids: &[i64]) -> Result<()> {
+    sqlx::query("UPDATE tracked_downloads SET content_kind = ?, content_ids = ?, updated = ? WHERE id = ?")
+        .bind(kind.map(reelix_core::ContentKind::as_str))
+        .bind(json(&ids))
+        .bind(now_ms())
+        .bind(id)
+        .execute(db.pool())
+        .await?;
     Ok(())
 }
 
