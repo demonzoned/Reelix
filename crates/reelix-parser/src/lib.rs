@@ -27,6 +27,7 @@ mod path;
 pub mod radio;
 mod tags;
 mod title;
+mod video;
 
 pub use book::{ParsedBook, book_quality_from_extension, parse_book};
 pub use model::*;
@@ -35,3 +36,4 @@ pub use parser::parse;
 pub use path::parse_path;
 pub use radio::{ParsedRadio, is_bbc_pid, parse_radio, radio_codec, radio_quality};
 pub use title::clean_title;
+pub use video::is_video_release;
