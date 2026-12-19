@@ -110,16 +110,26 @@ pub fn album(t: &reelix_music::AlbumTarget) -> SearchQuery {
     q
 }
 
-/// Radio episode queries in the radio categories (Audio/MP3, Audio/Audiobook and Audio/Other,
-/// `DEFAULT_RADIO`): `Show S20E03`, the broadcast
-/// date and the episode title ([`reelix_radio::RadioTarget::search_terms`]).
+/// Radio episode queries in the radio categories (each Newznab or Torznab indexer's own
+/// `radio_categories`, else Audio/MP3, Audio/Audiobook and Audio/Other, `DEFAULT_RADIO`):
+/// `Show S20E03`, the broadcast date and the episode title
+/// ([`reelix_radio::RadioTarget::search_terms`]).
 pub fn radio(t: &reelix_radio::RadioTarget) -> Vec<SearchQuery> {
     t.search_terms()
         .into_iter()
-        .map(|term| {
-            let mut q = SearchQuery::basic(term);
-            q.categories = reelix_indexers::categories::DEFAULT_RADIO.to_vec();
-            q
-        })
+        .map(|term| radio_query(term, reelix_indexers::RadioScope::Episode))
         .collect()
+}
+
+/// One radio query: the radio categories, plus Audio (3000) and Other (8000) for a whole
+/// series or show (packs), where the query carries the show name.
+pub fn radio_query(term: String, scope: reelix_indexers::RadioScope) -> SearchQuery {
+    use reelix_indexers::categories::{DEFAULT_RADIO, RADIO_SHOW_EXTRA};
+    let mut q = SearchQuery::basic(term);
+    q.categories = DEFAULT_RADIO.to_vec();
+    if scope == reelix_indexers::RadioScope::Show {
+        q.categories.extend(RADIO_SHOW_EXTRA);
+    }
+    q.radio = Some(scope);
+    q
 }

@@ -31,7 +31,8 @@ pub use error::IndexerError;
 pub use http::{AddressGuard, FlareSolverr, HttpOptions, ProxyConfig, ProxyKind};
 pub use manager::{IndexerManager, IndexerSearchResult, IndexerStats, IndexerStatus, RateLimit};
 pub use model::{
-    Category, IndexerCapabilities, IndexerFlag, ReleaseInfo, SearchKind, SearchMode, SearchParam, SearchQuery,
+    Category, IndexerCapabilities, IndexerFlag, RadioScope, ReleaseInfo, SearchKind, SearchMode, SearchParam,
+    SearchQuery,
 };
 pub use newznab::{Flavor, NewznabIndexer};
 pub use slskd::SlskdIndexer;

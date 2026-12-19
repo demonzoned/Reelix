@@ -338,3 +338,53 @@ async fn definition_without_book_categories_is_not_searched_for_books() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn radio_searches_use_the_radio_categories_and_add_audio_and_other_for_a_show() {
+    use reelix_indexers::RadioScope;
+    let radio = |term: &str, scope: RadioScope| SearchQuery {
+        categories: categories::DEFAULT_RADIO.to_vec(),
+        radio: Some(scope),
+        ..SearchQuery::basic(term)
+    };
+    let server = MockServer::start().await;
+    caps(&server, "newznab_caps_media.xml").await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("q", "Cabin Pressure S01E01"))
+        .and(query_param("cat", "3010,3030,3050"))
+        .respond_with(xml(fixture("newznab_media_search.xml")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("q", "Cabin Pressure"))
+        .and(query_param("cat", "3010,3030,3050,3000,8000"))
+        .respond_with(xml(fixture("newznab_media_search.xml")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let idx = newznab(&server, json!({}));
+    idx.search(&radio("Cabin Pressure S01E01", RadioScope::Episode))
+        .await
+        .unwrap();
+    idx.search(&radio("Cabin Pressure", RadioScope::Show))
+        .await
+        .unwrap();
+
+    // The indexer's own radio categories win over the defaults.
+    let server = MockServer::start().await;
+    caps(&server, "newznab_caps_media.xml").await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("cat", "3050,3000,8000"))
+        .respond_with(xml(fixture("newznab_media_search.xml")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    newznab(&server, json!({"radio_categories": [3050]}))
+        .search(&radio("Cabin Pressure", RadioScope::Show))
+        .await
+        .unwrap();
+}

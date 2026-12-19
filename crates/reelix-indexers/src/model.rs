@@ -200,6 +200,20 @@ pub struct SearchQuery {
     /// Book search: selects the indexer's ebook or audiobook categories (`None` = both).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub book_format: Option<BookFormat>,
+    /// Radio search: Newznab and Torznab indexers use their own radio categories (the query's
+    /// `categories` otherwise), plus Audio and Other for a whole series or show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<RadioScope>,
+}
+
+/// How much of a radio show a search is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RadioScope {
+    /// One episode.
+    Episode,
+    /// A series or the whole show (packs).
+    Show,
 }
 
 impl SearchQuery {

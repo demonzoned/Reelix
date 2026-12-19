@@ -313,6 +313,7 @@ fn query(kind: SearchKind, p: &TorznabParams) -> Result<SearchQuery, String> {
         artist: trimmed(&p.artist),
         album: trimmed(&p.album),
         book_format: None,
+        radio: None,
     })
 }
 

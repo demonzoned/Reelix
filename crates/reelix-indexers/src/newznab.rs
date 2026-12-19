@@ -79,6 +79,10 @@ pub fn schema(flavor: Flavor) -> ProviderSchema {
                 .default_value(categories::DEFAULT_MUSIC.to_vec())
                 .help("Categories for music searches (3000 Audio, 3010 MP3, 3040 Lossless)")
                 .advanced(),
+            FieldSchema::new("radio_categories", "Radio categories", FieldKind::List)
+                .default_value(categories::DEFAULT_RADIO.to_vec())
+                .help("Categories for radio episode searches (3010 MP3, 3030 Audiobook, 3050 Other); a search for a whole series or show also asks 3000 Audio and 8000 Other")
+                .advanced(),
             FieldSchema::new("additional_parameters", "Additional parameters", FieldKind::Text)
                 .help("Appended to every API request, e.g. &attrs=poster")
                 .advanced(),
@@ -97,6 +101,7 @@ pub struct NewznabIndexer {
     book_categories: Vec<u32>,
     audiobook_categories: Vec<u32>,
     music_categories: Vec<u32>,
+    radio_categories: Vec<u32>,
     extra: Vec<(String, String)>,
     client: reqwest::Client,
     guard: AddressGuard,
@@ -136,6 +141,7 @@ impl NewznabIndexer {
             book_categories: s.u32_list("book_categories"),
             audiobook_categories: s.u32_list("audiobook_categories"),
             music_categories: s.u32_list("music_categories"),
+            radio_categories: s.u32_list("radio_categories"),
             extra,
             client: build_client(&ctx.http_options(), true)?,
             guard,
@@ -179,6 +185,27 @@ impl NewznabIndexer {
 
     /// Categories searched for a query: the query's own, else the per-kind setting.
     pub(crate) fn categories_for(&self, q: &SearchQuery) -> Vec<u32> {
+        if let Some(scope) = q.radio {
+            // The indexer's own radio categories, else the query's (the defaults).
+            let mut v = if self.radio_categories.is_empty() {
+                q.categories.clone()
+            } else {
+                self.radio_categories.clone()
+            };
+            if v.is_empty() {
+                v = categories::DEFAULT_RADIO.to_vec();
+            }
+            if scope == crate::model::RadioScope::Show {
+                v.extend(categories::RADIO_SHOW_EXTRA);
+            }
+            let mut seen = Vec::new();
+            v.retain(|c| {
+                let new = !seen.contains(c);
+                seen.push(*c);
+                new
+            });
+            return v;
+        }
         if !q.categories.is_empty() {
             return q.categories.clone();
         }
