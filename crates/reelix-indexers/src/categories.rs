@@ -108,6 +108,14 @@ pub const DEFAULT_MUSIC: &[u32] = &[AUDIO, AUDIO_MP3, AUDIO_LOSSLESS];
 /// is left out: on many indexers it would also return Lossless and Audio/Video.
 pub const DEFAULT_RADIO: &[u32] = &[AUDIO_MP3, AUDIO_AUDIOBOOK, AUDIO_OTHER];
 
+/// Video categories (Movies 2000 to 2999, TV 5000 to 5999, Audio/Video 3020): never radio or
+/// audiobooks.
+pub fn is_video_category(categories: &[u32]) -> bool {
+    categories
+        .iter()
+        .any(|&c| c == AUDIO_VIDEO || (2000..3000).contains(&c) || (5000..6000).contains(&c))
+}
+
 /// Default search categories for a content kind (`None` = format-less book search).
 pub fn defaults_for(kind: Option<ContentKind>) -> &'static [u32] {
     match kind {
@@ -269,6 +277,8 @@ mod tests {
         assert_eq!(defaults_for(Some(Radio)), [3010, 3030, 3050]);
         assert!(!defaults_for(Some(Radio)).contains(&AUDIO_VIDEO));
         assert!(is_excluded(Some(Radio), DEFAULT_RADIO, &[3020]));
+        assert!(is_video_category(&[2040]) && is_video_category(&[5030]) && is_video_category(&[3020]));
+        assert!(!is_video_category(&[3030, 8000]) && !is_video_category(&[]));
         assert!(is_excluded(Some(Radio), DEFAULT_RADIO, &[3000, 3020]));
         for cat in [3010, 3030, 3050] {
             assert!(!is_excluded(Some(Radio), DEFAULT_RADIO, &[3000, cat]), "{cat}");

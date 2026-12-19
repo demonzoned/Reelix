@@ -120,6 +120,20 @@ pub struct ReleaseDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
     pub soulseek: Option<reelix_core::soulseek::SoulseekRelease>,
+    /// Audiobooks and radio: whether the release is one item or a pack (`scope` single, series,
+    /// range, show or collection; `from`, `to`, `count`, `confidence`, `reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+    pub pack: Option<reelix_parser::PackInfo>,
+    /// Ids of the wanted books or radio episodes the release holds.
+    #[serde(default)]
+    pub covers: Vec<i64>,
+    /// Ids of the items it holds that are already in the library or queued.
+    #[serde(default)]
+    pub already_have: Vec<i64>,
+    /// What it names that matches none of the library's items (for example `S09`).
+    #[serde(default)]
+    pub unmapped: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

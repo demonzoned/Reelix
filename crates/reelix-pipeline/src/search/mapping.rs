@@ -357,6 +357,9 @@ pub fn map_to_book(r: &ReleaseInfo, parsed: &ParsedBook, t: &BookTarget) -> Resu
     if let Some(k) = release_kind(r).filter(|k| *k != want) {
         return Err(format!("Release is in {} category", kind_label(k)));
     }
+    if t.format == BookFormat::Audiobook {
+        reject_video(r)?;
+    }
     let other = match t.format {
         BookFormat::Ebook => BookFormat::Audiobook,
         BookFormat::Audiobook => BookFormat::Ebook,
@@ -469,12 +472,25 @@ pub fn map_to_album(r: &ReleaseInfo, parsed: &ParsedMusic, t: &AlbumTarget) -> R
     Ok(())
 }
 
+/// Video is never radio or an audiobook: a video category (Movies, TV, Audio/Video) or codec,
+/// resolution and container words in the title.
+pub fn reject_video(r: &ReleaseInfo) -> Result<(), String> {
+    if reelix_indexers::categories::is_video_category(&r.categories) {
+        return Err("Release is in a video category".into());
+    }
+    if reelix_parser::is_video_release(&r.title) {
+        return Err("Release is a video (codec or resolution in the name)".into());
+    }
+    Ok(())
+}
+
 /// Whether a radio release is episode `t`: not in a movie or book category, then the show and
 /// the episode (numbers, broadcast date or title; see [`RadioTarget::check_release`]).
 pub fn map_to_radio(r: &ReleaseInfo, parsed: &ParsedRadio, t: &RadioTarget) -> Result<(), String> {
     if let Some(k) = release_kind(r).filter(|k| matches!(k, ContentKind::Movie | ContentKind::Ebook)) {
         return Err(format!("Release is in {} category", kind_label(k)));
     }
+    reject_video(r)?;
     t.check_release(parsed)
 }
 
@@ -555,6 +571,17 @@ mod tests {
         // categories.
         assert!(check("The Unbelievable Truth S20E03", &[7020], &t).is_err());
         assert!(check("The Unbelievable Truth S20E03", &[2040], &t).is_err());
+        // Video is refused by category (TV) or by words in the name.
+        assert!(
+            check("The Unbelievable Truth S20E03", &[5030], &t)
+                .unwrap_err()
+                .contains("video category")
+        );
+        assert!(
+            check("The Unbelievable Truth S20E03 720p WEB-DL", &[3030], &t)
+                .unwrap_err()
+                .contains("video")
+        );
         assert!(!may_be_radio(&release("x", &[3040])));
         assert!(!may_be_radio(&release("x", &[3020])));
         assert!(!may_be_radio(&release("x", &[7020])));

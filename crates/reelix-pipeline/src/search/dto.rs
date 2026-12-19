@@ -21,6 +21,15 @@ fn episode_ref(e: &reelix_api_types::library::EpisodeDto) -> EpisodeRefDto {
     }
 }
 
+/// The pack kind of an audiobook or radio search (other searches carry no pack).
+fn pack_kind(t: &Target) -> Option<reelix_parser::PackKind> {
+    match t.content_kind()? {
+        reelix_core::ContentKind::Audiobook => Some(reelix_parser::PackKind::Audiobook),
+        reelix_core::ContentKind::Radio => Some(reelix_parser::PackKind::Radio),
+        _ => None,
+    }
+}
+
 /// One interactive-search row; `rank` counts down from the best release.
 pub fn release_dto(e: &Eval, t: &Target, rank: u32, now: DateTime<Utc>) -> ReleaseDto {
     let c = e.candidate();
@@ -78,6 +87,25 @@ pub fn release_dto(e: &Eval, t: &Target, rank: u32, now: DateTime<Utc>) -> Relea
         book_format: t.book_format(),
         album_id: t.content().album_id,
         soulseek: i.soulseek.clone(),
+        pack: pack_kind(t).map(|k| reelix_parser::classify_pack(&c.title, i.size, k)),
+        covers: match (d.accepted, t.content()) {
+            (
+                true,
+                ContentRef {
+                    radio_episode_id: Some(id),
+                    ..
+                },
+            ) => vec![id],
+            (
+                true,
+                ContentRef {
+                    book_id: Some(id), ..
+                },
+            ) => vec![id],
+            _ => Vec::new(),
+        },
+        already_have: Vec::new(),
+        unmapped: Vec::new(),
     }
 }
 
